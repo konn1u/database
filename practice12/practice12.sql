@@ -94,7 +94,6 @@ CREATE TABLE order_items (
 
 
 
--- Очистка существующих данных с перезапуском счетчиков (аккуратно на проде!)
 TRUNCATE TABLE order_items, recipes, orders, menu_items, ingredients, employees, customers, branches RESTART IDENTITY CASCADE;
 
 -- 1. Филиалы (branches)
@@ -149,7 +148,7 @@ INSERT INTO ingredients (name, unit, unit_cost) VALUES
 ('Чизкейк Нью-Йорк п/ф', 'pcs', 110.0000),     -- id: 9
 ('Сливки 10%', 'ml', 0.1600);            -- id: 10
 
--- 6. Меню (menu_items) — привязка через category_id
+-- 6. Меню (menu_items)
 INSERT INTO menu_items (item_id, category_id, name, price, is_available) VALUES
 (1, 1, 'Эспрессо 30мл', 140.00, TRUE),
 (2, 1, 'Капучино 300мл', 240.00, TRUE),
@@ -191,7 +190,7 @@ INSERT INTO recipes (item_id, ingredient_id, amount) VALUES
 (9, 1, 18.00),
 (9, 4, 220.00);
 
--- 8. Заказы (orders) — колонка total_price удалена
+-- 8. Заказы (orders)
 INSERT INTO orders (order_id, customer_id, branch_id, employee_id, status, created_at) VALUES
 (101, 1, 1, 2, 'completed', '2026-03-10 08:15:00+03'),
 (102, 2, 1, 3, 'completed', '2026-03-10 09:40:00+03'),
@@ -235,3 +234,55 @@ INSERT INTO order_items (order_id, item_id, quantity, unit_price) VALUES
 (110, 4, 1, 310.00),-- Заказ 110: Латте Карамель (310)
 
 (111, 1, 1, 140.00);-- Заказ 111: Эспрессо (140)
+
+
+-- 1)Сколько заработали за текущий месяц
+
+SELECT COALESCE(SUM(oi.quantity * oi.unit_price), 0) AS revenue
+FROM orders o
+JOIN order_items oi ON oi.order_id = o.order_id
+WHERE o.status = 'completed'
+  AND o.created_at >= date_trunc('month', DATE '2026-03-01')
+  AND o.created_at <  date_trunc('month', DATE '2026-03-01') + INTERVAL '1 month';
+
+-- 2)В каком месяце за год к нам пришло больше всего покупателей
+
+SELECT to_char(date_trunc('month', registered_at), 'YYYY-MM') AS month,
+       COUNT(*) AS new_customers
+FROM customers
+WHERE registered_at >= CURRENT_DATE - INTERVAL '1 year'
+GROUP BY date_trunc('month', registered_at)
+ORDER BY new_customers DESC
+FETCH FIRST 1 ROWS WITH TIES;
+
+-- 3)Самый непопулярный пункт меню
+
+SELECT mi.item_id, mi.name,
+       COALESCE(SUM(s.quantity), 0) AS total_sold
+FROM menu_items mi
+LEFT JOIN (
+    SELECT oi.item_id, oi.quantity
+    FROM order_items oi
+    JOIN orders o ON o.order_id = oi.order_id
+    WHERE o.status <> 'cancelled'
+) s ON s.item_id = mi.item_id
+GROUP BY mi.item_id, mi.name
+ORDER BY total_sold
+FETCH FIRST 1 ROWS WITH TIES;
+
+-- 4)Среднее количество ингредиентов в рецепте
+
+SELECT ROUND(AVG(cnt), 2) AS avg_ingredients
+FROM (
+    SELECT item_id, COUNT(*) AS cnt
+    FROM recipes
+    GROUP BY item_id
+) t;
+
+-- 5)Количество филиалов в каждом городе
+ALTER TABLE branches ADD COLUMN city VARCHAR(100) NOT NULL DEFAULT 'Сургут';
+
+SELECT city, COUNT(*) AS branches_count
+FROM branches
+GROUP BY city
+ORDER BY branches_count DESC;
